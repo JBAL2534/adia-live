@@ -91,6 +91,20 @@
   .q-tete h2 { margin: 0; }
   .q-etat { color: var(--doux); font-size: 0.9rem; margin: 0 0 1rem; }
   .q-etat.ouvert { color: var(--or-clair); }
+  .q-choix { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--filet); border-radius: 999px; }
+  .q-choix button { background: transparent; border: 0; color: var(--doux); border-radius: 999px; padding: 0.35rem 0.9rem; font: 500 0.85rem/1.2 var(--corps); cursor: pointer; }
+  .q-choix button:hover:not(:disabled) { color: var(--texte); background: var(--champ); }
+  .q-choix button:disabled { cursor: default; }
+  .q-choix button:disabled:not([aria-pressed="true"]) { opacity: .45; }
+  #q-ouvrir[aria-pressed="true"] { background: var(--or); color: var(--noir); font-weight: 600; }
+  #q-fermer[aria-pressed="true"] { background: var(--filet); color: var(--texte); font-weight: 600; }
+  .q-choix button:focus-visible { outline: 2px solid var(--or-clair); outline-offset: 2px; }
+  .q-histo { color: var(--doux); font-size: 0.85rem; margin: -0.6rem 0 1rem; }
+  .q-histo summary { cursor: pointer; width: fit-content; }
+  .q-histo summary:hover { color: var(--texte); }
+  .q-histo ul { list-style: none; margin: 0.5rem 0 0; padding: 0 0 0 0.9rem; border-left: 1px solid var(--filet); }
+  .q-histo li { margin: 0.2rem 0; }
+  .q-histo li strong { color: var(--texte); font-weight: 600; }
   .question { padding: 0.75rem 0.85rem; border: 1px solid var(--filet); border-radius: 0.7rem; background: var(--champ); }
   .question.traitee { opacity: .5; }
   .question .qui { color: var(--doux); font-size: 0.85rem; }
@@ -205,11 +219,18 @@
     <section class="bloc" aria-labelledby="q-h">
       <div class="q-tete">
         <h2 id="q-h">Questions du public<span class="pastille-n" id="q-n" hidden>0</span></h2>
-        <button class="petit" id="q-bascule" type="button">Ouvrir les questions</button>
+        <div class="q-choix" role="group" aria-label="Questions du public">
+          <button type="button" id="q-ouvrir" aria-pressed="false" disabled>Ouvertes</button>
+          <button type="button" id="q-fermer" aria-pressed="false" disabled>Fermées</button>
+        </div>
         <button class="petit" id="q-alertes" type="button" hidden>Activer les alertes sur cet ordinateur</button>
         <button class="petit" id="q-test-mail" type="button">Tester l’alerte e-mail</button>
       </div>
-      <p class="q-etat" id="q-etat">Questions fermées : le public ne voit pas le champ de saisie.</p>
+      <p class="q-etat" id="q-etat">Chargement de l’état des questions…</p>
+      <details class="q-histo" id="q-histo" hidden>
+        <summary>Historique des ouvertures et fermetures</summary>
+        <ul id="q-histo-liste"></ul>
+      </details>
       <div class="liste" id="q-liste"><p class="rien">Aucune question pour l’instant.</p></div>
     </section>
     <section class="bloc" aria-labelledby="c-h">
@@ -446,14 +467,40 @@
   // --- Questions du public ---
   let qOuvert = false, qConnues = null, qSig = "", qDonnees = [], qRep = null;
   const TITRE_REGIE = document.title;
+  let qConnu = false, qEnCours = false;
+  function quand(iso) {
+    const d = new Date(iso);
+    const jour = d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" });
+    const heure = d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }).replace(":", " h ");
+    return `le ${jour} à ${heure}`;
+  }
+  function majBoutonsQ() {
+    for (const [id, etat] of [["q-ouvrir", true], ["q-fermer", false]]) {
+      const b = $(id);
+      const actif = qConnu && qOuvert === etat;
+      b.setAttribute("aria-pressed", actif ? "true" : "false");
+      b.disabled = !qConnu || qEnCours || actif;
+    }
+  }
+  function rendreEtatQuestions(log) {
+    const dernier = log[0];
+    const depuis = dernier && dernier.questions_open === qOuvert
+      ? ` ${qOuvert ? "Ouvertes" : "Fermées"} ${quand(dernier.at)}${dernier.device && dernier.device !== "avant l'historique" ? " (" + dernier.device + ")" : ""}.`
+      : "";
+    $("q-etat").textContent = (qOuvert ? "Questions ouvertes : le public peut écrire." : "Questions fermées : le public ne voit pas le champ de saisie.") + depuis;
+    $("q-etat").classList.toggle("ouvert", qOuvert);
+    $("q-histo").hidden = log.length === 0;
+    $("q-histo-liste").innerHTML = log.map(l =>
+      `<li><strong>${l.questions_open ? "Ouvertes" : "Fermées"}</strong> ${esc(quand(l.at))}${l.device === "avant l'historique" ? " · état relevé à la création de l’historique" : l.device ? " · " + esc(l.device) : ""}</li>`).join("");
+    majBoutonsQ();
+  }
   function rendreQuestions(d) {
     const sig = JSON.stringify(d);
     if (sig === qSig) return;
     qSig = sig;
     qOuvert = !!d.open;
-    $("q-bascule").textContent = qOuvert ? "Fermer les questions" : "Ouvrir les questions";
-    $("q-etat").textContent = qOuvert ? "Questions ouvertes : le public peut écrire." : "Questions fermées : le public ne voit pas le champ de saisie.";
-    $("q-etat").classList.toggle("ouvert", qOuvert);
+    qConnu = true;
+    rendreEtatQuestions(d.log || []);
     const qs = d.questions || [];
     qDonnees = qs;
     const attente = qs.filter(q => !q.done).length;
@@ -502,13 +549,22 @@
     try { rendreQuestions(await appel("questions")); }
     catch (e) { if (!silencieux) toast(e.message, true); }
   }
-  $("q-bascule").addEventListener("click", async () => {
+  // Ouvrir / fermer : deux boutons qui envoient l'état voulu (et non une bascule),
+  // pour qu'un double clic ou un onglet resté ouvert ne referme jamais les questions par erreur.
+  async function changerQuestions(ouvrir) {
+    if (qEnCours || !qConnu || ouvrir === qOuvert) return;
+    if (!ouvrir && !confirm("Fermer les questions ?\n\nLe public ne pourra plus en envoyer tant que vous ne les rouvrez pas.")) return;
+    qEnCours = true; majBoutonsQ();
     try {
-      await appel("qopen", { open: qOuvert ? "0" : "1" });
+      await appel("qopen", { open: ouvrir ? "1" : "0" });
+      qSig = "";
       await chargerQuestions();
       toast(qOuvert ? "Questions ouvertes" : "Questions fermées");
     } catch (e) { toast(e.message, true); }
-  });
+    finally { qEnCours = false; majBoutonsQ(); }
+  }
+  $("q-ouvrir").addEventListener("click", () => changerQuestions(true));
+  $("q-fermer").addEventListener("click", () => changerQuestions(false));
   $("q-liste").addEventListener("click", async e => {
     const b = e.target.closest("button[data-q]"); if (!b) return;
     const q = qDonnees.find(x => x.id === b.dataset.id); if (!q) return;
